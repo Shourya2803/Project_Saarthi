@@ -1,56 +1,64 @@
 # Mini Morning Brief
 
-A deterministic, full-stack web application that converts raw historical stock price data into a concise, accurate, rule-based daily briefing for a single user's personal watchlist.
+A deterministic, full-stack web application that converts end-of-day stock price data into a concise, fact-only daily briefing for a personal watchlist.
 
-> **Deterministic guarantee:** No generative AI or LLM APIs are used. Every metric, alert flag, severity classification, prose observation, and card order is computed explicitly in the backend using decimal-safe business logic.
+> **Strictly factual & deterministic:** No generative AI, no LLM calls, and no investment advice (never buy/sell/hold, targets, or predictions). Every metric, flag, severity level, summary sentence, and card order is computed in code from exact `decimal.js` business rules.
+
+**Live Demo:** `<ADD_VERCEL_URL_AFTER_DEPLOY>`  
+**API Base URL:** `<ADD_RENDER_URL_AFTER_DEPLOY>/api`
 
 ---
 
 ## Table of Contents
 
-- [Features](#features)
-- [Technology Stack](#technology-stack)
+- [Overview & Features](#overview--features)
+- [Tech Stack](#tech-stack)
 - [Architecture](#architecture)
-- [Folder Structure](#folder-structure)
-- [Database Design](#database-design)
-- [Data Import Instructions](#data-import-instructions)
-- [Business Logic](#business-logic)
-- [API Documentation](#api-documentation)
-- [Local Setup](#local-setup)
+- [Where Things Live (Code Map)](#where-things-live-code-map)
+- [Quick Start](#quick-start)
+  - [Option 1: One-Command Docker Setup](#option-1-one-command-docker-setup)
+  - [Option 2: Local Dev with Supabase PostgreSQL](#option-2-local-dev-with-supabase-postgresql)
+- [Data Import & Bad-Row Policy](#data-import--bad-row-policy)
+- [Brief Engine & Rules](#brief-engine--rules)
+- [API Reference](#api-reference)
+- [Database Schema](#database-schema)
 - [Environment Variables](#environment-variables)
 - [Running Tests](#running-tests)
-- [Design Decisions & Trade-offs](#design-decisions--trade-offs)
+- [Key Design Decisions & Trade-offs](#key-design-decisions--trade-offs)
 - [Limitations](#limitations)
-- [Future Improvements](#future-improvements)
+- [What I Would Improve With More Time](#what-i-would-improve-with-more-time)
+- [Time Spent](#time-spent)
 - [Deployment](#deployment)
 
 ---
 
-## Features
+## Overview & Features
 
-- **Available Instruments Browser**: View and search all fictional stocks imported from the company dataset by symbol, company name, or sector.
-- **Personal Watchlist Management**: Add and remove stocks with duplicate prevention and immediate feedback. Deleting a watchlist entry never removes the underlying instrument or price history.
+- **Available Instruments Browser**: View and search all 8 fictional instruments imported from the sample dataset by symbol, name, or sector.
+- **Personal Watchlist Management**: Add and remove stocks with duplicate prevention (`409 Conflict`), optimistic instant UI updates with automatic rollback on error, and non-destructive deletes (removing from `watchlist` never deletes the instrument or its price history).
 - **Daily Morning Brief Dashboard**:
-  - Summary cards showing watchlist total, Critical, Caution, and Info alert counts derived from backend responses.
-  - Detailed stock cards displaying close, previous close (and its actual prior trading date), daily percentage change, volume, 20-day average volume, volume ratio, previous 20-day closing high, previous 20-day closing low, severity badges (text + icon + color), and factual observations.
-  - Date picker and trading-session selector to inspect historical dates or verify missing-date handling.
-  - Severity filter chips that preserve the server-defined ordering.
-- **Honest Data Representation**: Missing values render as `—` (never `0`). Stocks with fewer than 21 total records clearly display `Not enough history` without fabricating 20-day metrics or flags. Missing dates display `No data available for this date.`
-- **Responsive & Accessible UI**: Desktop sidebar, mobile slide-over drawer, keyboard-accessible modal dialogs, semantic HTML, tabular numerals, and non-color-only severity indicators.
-- **Idempotent Python CSV Importer**: Strict validation, OHLC integrity checks, duplicate detection, transaction-safe upserts, and structured import summaries.
+  - Displays the data date clearly (e.g., **`Data as of 17 Dec 2026`**) along with a date picker and trading-session selector to inspect historical dates.
+  - Summary cards showing watchlist total and `Critical` / `Caution` / `Info` counts derived strictly from backend responses.
+  - One responsive card per watchlisted stock with `₹` INR formatting, closing price, previous close (and its actual prior trading date), daily change %, volume, previous 20-day average volume, volume ratio, previous 20-day closing high/low, a **plain-fact summary sentence** generated from a code template, and colour-coded + icon + text flag badges.
+- **Honest Edge-Case Handling**:
+  - Missing values render as `—` (never `0`).
+  - Stocks with fewer than `21` stock-specific trading records display **`Not enough history`**, omit 20-day metrics, and emit **no flags**.
+  - Dates with no price row display **`No data available for this date.`**
+- **Idempotent Python CSV Importer**: Strict validation, OHLC integrity checks, duplicate/conflict resolution, single-transaction upserts, and a structured summary log.
+- **Responsive & Accessible UI**: Desktop sidebar, mobile drawer, keyboard-accessible modal dialogs, semantic HTML, tabular numerals, and non-color-only severity indicators.
 
 ---
 
-## Technology Stack
+## Tech Stack
 
 | Layer | Technology |
 |---|---|
 | Frontend | Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS v4, Lucide React |
 | Backend | Node.js, Express 4, TypeScript, Zod, `decimal.js` |
-| Database | PostgreSQL 16, Prisma ORM 6, Prisma Migrations |
+| Database | PostgreSQL 16 (Docker locally / Supabase in production), Prisma ORM 6 with migrations |
 | Data Importer | Python 3, `pandas`, `psycopg` (v3), `python-dotenv` |
 | Testing | Vitest, Supertest, React Testing Library, `pytest` |
-| Local Infra & Hosting | Docker Compose, Vercel (frontend), Render (backend), Neon (PostgreSQL) |
+| Deployment | Vercel (frontend), Render (backend), Supabase (PostgreSQL), Docker Compose (local) |
 
 ---
 
@@ -59,447 +67,318 @@ A deterministic, full-stack web application that converts raw historical stock p
 ```mermaid
 flowchart LR
   CSV["importer/data/stocks.csv"] --> IMP["Python CSV Importer (pandas + psycopg)"]
-  IMP -->|"Single-transaction upsert"| DB[("PostgreSQL (Docker / Neon)")]
-  FE["Next.js Frontend (Vercel)"] <-->|"REST JSON (/api)"| BE["Express + TypeScript API (Render)"]
-  BE <-->|"Prisma + window SQL query"| DB
+  IMP -->|"Single-transaction upsert"| DB[("PostgreSQL (Docker / Supabase)")]
+  FE["Next.js App (Vercel)"] <-->|"REST JSON (/api)"| BE["Express + TypeScript API (Render)"]
+  BE <-->|"Prisma + single-query SQL"| DB
 ```
 
-See [docs/architecture.md](docs/architecture.md) for detailed architectural decisions.
+See [docs/architecture.md](docs/architecture.md) and [docs/business-logic.md](docs/business-logic.md) for deeper technical notes.
 
 ---
 
-## Folder Structure
+## Where Things Live (Code Map)
 
-```text
-mini-morning-brief/
-├── frontend/                  # Next.js App Router dashboard & watchlist UI
-│   ├── src/
-│   │   ├── app/               # Routes: /, /watchlist, layout, globals.css
-│   │   ├── components/        # layout/, dashboard/, watchlist/, ui/
-│   │   ├── hooks/             # useBrief, useWatchlist
-│   │   ├── lib/               # api.ts, constants.ts, utils.ts
-│   │   └── types/             # TypeScript API types
-│   ├── Dockerfile
-│   ├── vercel.json
-│   └── .env.example
-├── backend/                   # Express + TypeScript REST API
-│   ├── prisma/
-│   │   ├── schema.prisma      # Normalized schema
-│   │   └── migrations/        # Versioned SQL migrations + CHECK constraints
-│   ├── src/
-│   │   ├── config/            # env validation, Prisma singleton
-│   │   ├── controllers/       # HTTP request/response handlers
-│   │   ├── middleware/        # validation, logging, error, 404
-│   │   ├── repositories/      # Prisma data access + interfaces
-│   │   ├── routes/            # /instruments, /watchlist, /brief
-│   │   ├── services/          # business logic & calculation.service.ts
-│   │   ├── types/             # domain DTOs & interfaces
-│   │   ├── utils/             # date, error, response helpers
-│   │   ├── app.ts             # Express app factory (testable via DI)
-│   │   └── server.ts          # HTTP server entrypoint
-│   ├── tests/                 # calculation, brief API, watchlist API tests
-│   ├── Dockerfile
-│   └── .env.example
-├── importer/                  # Python CSV ETL script
-│   ├── data/
-│   │   └── stocks.csv         # Actual company-provided dataset (445 rows)
-│   ├── scripts/
-│   │   └── import_stocks.py
-│   ├── tests/
-│   │   └── test_importer.py
-│   ├── requirements.txt
-│   ├── .env.example
-│   └── README.md
-├── docs/
-│   ├── architecture.md
-│   └── business-logic.md
-├── docker-compose.yml
-├── render.yaml
-├── package.json
-└── README.md
-```
-
----
-
-## Database Design
-
-Normalized across three PostgreSQL tables:
-
-### `instruments`
-| Column | Type | Constraints |
+| Area | Key Files | Responsibility |
 |---|---|---|
-| `id` | `SERIAL` | Primary key |
-| `symbol` | `VARCHAR(32)` | `UNIQUE NOT NULL` |
-| `name` | `VARCHAR(255)` | `NOT NULL` |
-| `sector` | `VARCHAR(128)` | `NOT NULL` |
-| `created_at` | `TIMESTAMP` | `DEFAULT CURRENT_TIMESTAMP` |
-| `updated_at` | `TIMESTAMP` | `DEFAULT CURRENT_TIMESTAMP` |
-
-### `price_history`
-| Column | Type | Constraints |
-|---|---|---|
-| `id` | `SERIAL` | Primary key |
-| `instrument_id` | `INTEGER` | `FK -> instruments(id) ON DELETE CASCADE` |
-| `date` | `DATE` | `NOT NULL` |
-| `open`, `high`, `low`, `close` | `DECIMAL(14,4)` | `NOT NULL`, `> 0`, OHLC integrity `CHECK` |
-| `volume` | `BIGINT` | `NOT NULL`, `>= 0` |
-| `created_at` | `TIMESTAMP` | `DEFAULT CURRENT_TIMESTAMP` |
-
-- Unique constraint on `(instrument_id, date)`.
-- Composite index on `(instrument_id, date DESC)` and index on `date`.
-
-### `watchlist`
-| Column | Type | Constraints |
-|---|---|---|
-| `id` | `SERIAL` | Primary key |
-| `instrument_id` | `INTEGER` | `UNIQUE NOT NULL`, `FK -> instruments(id) ON DELETE CASCADE` |
-| `created_at` | `TIMESTAMP` | `DEFAULT CURRENT_TIMESTAMP` |
-
-Removing a row from `watchlist` never deletes the corresponding `instruments` or `price_history` rows.
+| **Data Importer** | [importer/scripts/import_stocks.py](importer/scripts/import_stocks.py) | CSV validation, OHLC checks, duplicate detection, URL normalization, single-transaction PostgreSQL upserts |
+| **Sample Dataset** | [importer/data/stocks.csv](importer/data/stocks.csv) | 445 rows covering 8 fictional stocks (`2026-09-21` to `2026-12-17`) |
+| **Database Schema & Migrations** | [backend/prisma/schema.prisma](backend/prisma/schema.prisma), [migration.sql](backend/prisma/migrations/20261225000000_init/migration.sql) | Normalized tables (`instruments`, `price_history`, `watchlist`), indexes, and SQL `CHECK` constraints |
+| **Brief Engine (Core Logic)** | [backend/src/services/calculation.service.ts](backend/src/services/calculation.service.ts) | Decimal-safe metric math, flag rules, `< 21` days guard, summary sentence template, deterministic sorting, summary counts |
+| **Brief Orchestration** | [backend/src/services/brief.service.ts](backend/src/services/brief.service.ts) | Fetches available dates, watchlist, and recent 21 sessions in one window query, then invokes `calculation.service.ts` |
+| **API Routes & Controllers** | [backend/src/routes/](backend/src/routes/), [backend/src/controllers/](backend/src/controllers/) | `/api/instruments`, `/api/watchlist`, `/api/brief`, Zod request validation, centralized error envelope |
+| **Data Access (Repositories)** | [backend/src/repositories/](backend/src/repositories/) | Prisma repositories including atomic single-round-trip CTE SQL for watchlist add/remove |
+| **Web App Pages** | [frontend/src/app/page.tsx](frontend/src/app/page.tsx), [frontend/src/app/watchlist/page.tsx](frontend/src/app/watchlist/page.tsx) | Morning Brief dashboard and Watchlist management routes |
+| **UI Components & Hooks** | [frontend/src/components/](frontend/src/components/), [frontend/src/hooks/](frontend/src/hooks/) | `BriefHeader`, `SummaryCards`, `StockBriefCard`, `WatchlistTable`, `AddStockDialog`, `useBrief`, `useWatchlist` (optimistic updates) |
+| **Formatting & API Client** | [frontend/src/lib/utils.ts](frontend/src/lib/utils.ts), [frontend/src/lib/api.ts](frontend/src/lib/api.ts) | `₹` INR formatting (`en-IN`), `17 Dec 2026` date formatting, typed fetch wrapper |
+| **Tests** | [backend/tests/](backend/tests/), [importer/tests/test_importer.py](importer/tests/test_importer.py), `frontend/src/components/**/*.test.tsx` | Brief engine unit tests, API integration tests, importer tests, React component tests |
 
 ---
 
-## Data Import Instructions
+## Quick Start
 
-### Dataset Location
-The company-provided dataset is downloaded from Google Sheets and stored at:
+### Option 1: One-Command Docker Setup
 
-```text
-importer/data/stocks.csv
-```
-
-Expected columns: `date`, `symbol`, `name`, `sector`, `open`, `high`, `low`, `close`, `volume`.
-
-### Running the Importer
-
-```bash
-cd importer
-python -m venv .venv
-
-# Windows
-.venv\Scripts\activate
-
-# macOS / Linux
-source .venv/bin/activate
-
-pip install -r requirements.txt
-cp .env.example .env
-
-# Dry run (validate CSV only, no DB required)
-python scripts/import_stocks.py --dry-run
-
-# Import into PostgreSQL
-python scripts/import_stocks.py
-```
-
-### Validation & Duplicate Policy
-1. **Row-level validation runs first** (before duplicate grouping) so a corrupted row never invalidates a clean record for the same `(date, symbol)`:
-   - Rejects missing/invalid dates (e.g., `2026-13-01`).
-   - Rejects missing `symbol`, `name`, or `sector`.
-   - Rejects missing, non-numeric, zero, or negative prices.
-   - Rejects missing, non-integer, or negative volume.
-   - Rejects OHLC violations (`high < low`, `high < open`, `high < close`, `low > open`, `low > close`).
-2. **Duplicate `(date, symbol)` handling** among valid rows:
-   - **Exact duplicates** (all fields identical): retains the first occurrence deterministically and logs extra row(s) as skipped.
-   - **Conflicting duplicates** (differing values): rejects the entire ambiguous group and logs every row in it.
-3. **Sorting & Transaction Safety**:
-   - Valid rows are sorted by `(symbol, date)`.
-   - All instrument and price-history upserts execute inside a single PostgreSQL transaction using `ON CONFLICT ... DO UPDATE`.
-4. **Idempotency**:
-   - Re-running the same CSV updates existing rows in place and creates zero duplicates.
-
-### Actual Company Dataset Dry-Run Result
-Verified against `importer/data/stocks.csv`:
-- **Total CSV rows:** `445`
-- **Valid unique rows:** `441` across `8` instruments (`ALPHAENG`, `BHARATCHEM`, `CORALBANK`, `DELTAPOWER`, `EVERGREENFMCG`, `FALCONIT`, `GANGAPHARMA`, `HORIZONAUTO`)
-- **Rejected rows:** `3`
-  - Row `145` (`BHARATCHEM`, `2026-12-11`): missing volume (valid duplicate row `176` preserved)
-  - Row `322` (`CORALBANK`, `2026-13-01`): invalid date
-  - Row `395` (`EVERGREENFMCG`, `2026-12-04`): negative close `-5` & OHLC violations (valid duplicate row `177` preserved)
-- **Duplicate rows skipped:** `1`
-  - Row `153` (`ALPHAENG`, `2026-11-04`): exact duplicate of row `7`
-- Notable dataset gaps preserved honestly:
-  - `GANGAPHARMA` has no record on `2026-12-04` (`60` sessions).
-  - `HORIZONAUTO` has `15` sessions (`2026-11-27` to `2026-12-17`) — triggers `Not enough history`.
-
----
-
-## Business Logic
-
-Full specification: [docs/business-logic.md](docs/business-logic.md)
-
-- **Daily Change %**: `((close - previousClose) / previousClose) * 100` using the stock's previous **available** trading record (never calendar-day subtraction).
-- **Previous 20-Day Avg Volume**: `SUM(previous 20 volumes) / 20` (excludes current date).
-- **Volume Ratio**: `currentVolume / averagePrevious20DayVolume` (unavailable if zero or `< 20` prior sessions).
-- **Previous 20-Day High / Low**: `MAX` / `MIN` of closing prices over the previous 20 available trading records (excludes current date).
-- **Minimum History Requirement**: `21` stock-specific records (current + 20 prior). Otherwise status is `INSUFFICIENT_HISTORY`, `Not enough history` is displayed, and **no flags** are emitted (20-day metrics are omitted).
-- **Alert Thresholds** (evaluated on unrounded `Decimal` values):
-  - `LARGE_MOVE` (`CRITICAL`): `ABS(dailyChangePercent) >= 5`
-  - `NOTABLE_MOVE` (`CAUTION`): `2 <= ABS(dailyChangePercent) < 5`
-  - `VOLUME_SPIKE` (`CAUTION`): `volumeRatio >= 2.0`
-  - `NEW_20_DAY_HIGH` (`INFO`): `close > previous20DayHigh`
-  - `NEW_20_DAY_LOW` (`INFO`): `close < previous20DayLow`
-- **Ordering**: `CRITICAL > CAUTION > INFO > NONE`, then available daily change before `null`, then unrounded `ABS(dailyChangePercent)` descending, then `symbol` ascending.
-
----
-
-## API Documentation
-
-Base URL: `/api`
-
-### Health Check
-`GET /health`
-```json
-{ "success": true, "status": "ok", "timestamp": "2026-12-25T12:00:00.000Z" }
-```
-
-### List Instruments
-`GET /api/instruments?search=optional`
-```json
-{
-  "success": true,
-  "data": [
-    { "symbol": "ALPHAENG", "name": "Alpha Engineering Ltd", "sector": "Capital Goods" }
-  ]
-}
-```
-
-### Get Watchlist
-`GET /api/watchlist`
-```json
-{
-  "success": true,
-  "data": [
-    {
-      "symbol": "ALPHAENG",
-      "name": "Alpha Engineering Ltd",
-      "sector": "Capital Goods",
-      "addedAt": "2026-12-17T08:00:00.000Z"
-    }
-  ]
-}
-```
-
-### Add to Watchlist
-`POST /api/watchlist`
-```json
-{ "symbol": "ALPHAENG" }
-```
-- `201 Created` on success.
-- `400 Bad Request` on invalid symbol payload.
-- `404 Not Found` if symbol does not exist.
-- `409 Conflict` if already in watchlist.
-
-### Remove from Watchlist
-`DELETE /api/watchlist/:symbol`
-- `200 OK` on success (`{ "success": true, "data": { "symbol": "ALPHAENG", "removed": true } }`).
-- `404 Not Found` if not currently in the watchlist.
-
-### Get Morning Brief
-`GET /api/brief?date=YYYY-MM-DD`
-- When `date` is omitted, defaults to the latest available trading date in PostgreSQL (never blindly uses the current system date).
-- Returns `400 Bad Request` for malformed or impossible calendar dates (e.g., `2026-13-01`).
-- Unavailable metrics are returned as `null`.
-
-```json
-{
-  "success": true,
-  "data": {
-    "date": "2026-12-17",
-    "latestAvailableDate": "2026-12-17",
-    "availableDates": ["2026-12-17", "2026-12-16"],
-    "generatedAt": "2026-12-25T12:00:00.000Z",
-    "summary": {
-      "totalStocks": 1,
-      "critical": 1,
-      "caution": 0,
-      "info": 0,
-      "noFlag": 0
-    },
-    "stocks": [
-      {
-        "symbol": "ALPHAENG",
-        "name": "Alpha Engineering Ltd",
-        "sector": "Capital Goods",
-        "status": "AVAILABLE",
-        "statusMessage": null,
-        "historyCount": 21,
-        "requiredHistoryCount": 21,
-        "unavailableMetrics": [],
-        "highestSeverity": "CRITICAL",
-        "metrics": {
-          "close": 1260.5,
-          "previousClose": 1200,
-          "previousCloseDate": "2026-12-16",
-          "dailyChangePercent": 5.04,
-          "volume": 420000,
-          "averagePrevious20DayVolume": 180000,
-          "volumeRatio": 2.33,
-          "previous20DayHigh": 1240,
-          "previous20DayLow": 1150
-        },
-        "flags": [
-          {
-            "type": "LARGE_MOVE",
-            "severity": "CRITICAL",
-            "message": "ALPHAENG gained 5.0% compared with its previous trading session."
-          }
-        ],
-        "observations": [
-          "ALPHAENG gained 5.0% compared with its previous trading session."
-        ]
-      }
-    ]
-  }
-}
-```
-
----
-
-## Local Setup
-
-```bash
-# 1. Start PostgreSQL
-docker compose up -d db
-
-# 2. Configure & migrate backend
-cd backend
-cp .env.example .env
-npm install
-npx prisma migrate deploy
-npx prisma generate
-
-# 3. Import the company CSV
-cd ../importer
-python -m venv .venv
-# Windows: .venv\Scripts\activate  |  macOS/Linux: source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-python scripts/import_stocks.py
-
-# 4. Start backend (http://localhost:5000)
-cd ../backend
-npm run dev
-
-# 5. Start frontend (http://localhost:3000)
-cd ../frontend
-cp .env.example .env.local
-npm install
-npm run dev
-```
-
-To run all three services in Docker with one command:
+Starts **PostgreSQL**, **backend API** (with automatic Prisma migration), and **frontend** together:
 
 ```bash
 docker compose up --build
 ```
 
+Then in a separate terminal, seed the sample CSV into PostgreSQL:
+
+```bash
+cd importer
+python -m venv .venv
+# Windows: .venv\Scripts\activate  |  macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+python scripts/import_stocks.py
+```
+
+Open `http://localhost:3000` (API health check: `http://localhost:5000/health`).
+
+### Option 2: Local Dev with Supabase PostgreSQL
+
+If you don't have Docker installed locally:
+
+```bash
+# 1. Backend env, dependencies, migrations & Prisma client
+cd backend
+cp .env.example .env          # set DATABASE_URL (:6543?pgbouncer=true&sslmode=require) & DIRECT_URL (:5432?sslmode=require)
+npm install
+npx prisma migrate deploy
+npx prisma generate
+
+# 2. Importer env & CSV seed
+cd ../importer
+python -m venv .venv
+# Windows: .venv\Scripts\activate  |  macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env          # match Supabase DIRECT_URL / DATABASE_URL
+python scripts/import_stocks.py
+
+# 3. Frontend env & dependencies
+cd ../frontend
+cp .env.example .env.local    # NEXT_PUBLIC_API_URL=http://localhost:5000/api
+npm install
+```
+
+Start both servers in two terminals from the repo root:
+
+```bash
+npm run backend:dev    # http://localhost:5000
+npm run frontend:dev   # http://localhost:3000
+```
+
+> **URL-encoding tip:** If your Supabase DB password contains special characters (e.g., `@`, `#`, `/`), URL-encode them in `.env` (`@` → `%40`, `#` → `%23`, `/` → `%2F`). Always run `npx prisma` commands from inside `backend/` so Prisma reads `backend/.env`.
+
+---
+
+## Data Import & Bad-Row Policy
+
+Run the importer directly or in validation-only dry-run mode:
+
+```bash
+cd importer
+python scripts/import_stocks.py --dry-run   # validate CSV only, no DB required
+python scripts/import_stocks.py             # idempotent single-transaction upsert
+```
+
+### How Bad Rows & Duplicates Are Handled
+
+1. **Row-level validation runs first** (before duplicate grouping) so a corrupted row never poisons a clean row for the same `(date, symbol)`:
+   - Rejects missing or impossible dates (e.g., `2026-13-01`).
+   - Rejects missing `symbol`, `name`, or `sector`.
+   - Rejects missing, non-numeric, zero, or negative OHLC prices.
+   - Rejects missing, non-integer, or negative `volume`.
+   - Rejects OHLC integrity violations (`high < low`, `high < open`, `high < close`, `low > open`, `low > close`).
+2. **Duplicate `(date, symbol)` handling** among valid rows:
+   - **Exact duplicates** (all columns identical): keeps the first row deterministically and logs extra row(s) as skipped.
+   - **Conflicting duplicates** (same key, different values): rejects the entire ambiguous group and logs every row in it rather than guessing.
+3. **Sorting & single-transaction upsert**:
+   - Valid rows are sorted by `(symbol, date)` and upserted inside one PostgreSQL transaction via `ON CONFLICT ... DO UPDATE`.
+   - Re-running the importer updates existing rows in place and creates zero duplicates.
+
+### Actual Sample Dataset Result (`importer/data/stocks.csv`)
+
+| Metric | Count | Details |
+|---|---:|---|
+| Total CSV rows | `445` | 8 fictional stocks (`2026-09-21` to `2026-12-17`) |
+| Valid unique rows | `441` | Inserted idempotently |
+| Rejected rows | `3` | Row `145` (`BHARATCHEM`, `2026-12-11`): missing volume (valid duplicate row `176` kept) · Row `322` (`CORALBANK`, `2026-13-01`): invalid date · Row `395` (`EVERGREENFMCG`, `2026-12-04`): negative close `-5` (valid duplicate row `177` kept) |
+| Exact duplicates skipped | `1` | Row `153` (`ALPHAENG`, `2026-11-04`): identical to row `7` |
+
+Dataset gaps preserved honestly:
+- `GANGAPHARMA` has no record on `2026-12-04` (`60` sessions).
+- `HORIZONAUTO` has only `15` sessions (`2026-11-27` to `2026-12-17`) → triggers **`Not enough history`** with zero flags.
+
+---
+
+## Brief Engine & Rules
+
+All calculations run on unrounded `Decimal` values in [calculation.service.ts](backend/src/services/calculation.service.ts). Rounding is applied only when serializing display fields and building sentences.
+
+| Fact | Formula |
+|---|---|
+| Close | Closing price on the brief date |
+| Day change % | `((close - previousClose) / previousClose) * 100` using the stock's **previous available trading session** (never calendar-day subtraction) |
+| 20-day avg volume | `SUM(previous 20 volumes) / 20` (excludes brief date) |
+| Volume ratio | `volume / averagePrevious20DayVolume` (unavailable if average is `0`) |
+| 20-day high / low | `MAX` / `MIN` of closing prices over the previous 20 available trading sessions (excludes brief date) |
+
+| Flag | Level | Rule |
+|---|---|---|
+| `LARGE_MOVE` | `CRITICAL` | `ABS(dayChangePercent) >= 5` |
+| `NOTABLE_MOVE` | `CAUTION` | `2 <= ABS(dayChangePercent) < 5` |
+| `VOLUME_SPIKE` | `CAUTION` | `volumeRatio >= 2.0` |
+| `NEW_20_DAY_HIGH` | `INFO` | `close > previous20DayHigh` (strict inequality) |
+| `NEW_20_DAY_LOW` | `INFO` | `close < previous20DayLow` (strict inequality) |
+
+- **Minimum history rule:** A stock must have at least `21` trading records up to the brief date (`current + 20 prior`). Otherwise status is `INSUFFICIENT_HISTORY`, **`Not enough history`** is shown, 20-day metrics are `null` (`—`), and **no flags are emitted**.
+- **Card ordering:** Highest flag level (`CRITICAL > CAUTION > INFO > NONE`), then unrounded `ABS(dayChangePercent)` descending (`null` last), then `symbol` ascending as a deterministic tie-breaker.
+- **Template sentence:** Built strictly from calculated facts (no AI), e.g.:
+  > `ALPHAENG closed at ₹1,412.71, up 3.20%, on 2.6 times its 20-day average volume.`
+
+---
+
+## API Reference
+
+Base path: `/api` (all endpoints return `{ success: true, data: ... }` or `{ success: false, error: { code, message } }`).
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/health` | Service health check |
+| `GET` | `/api/instruments?search=` | List/filter available instruments by symbol, name, or sector |
+| `GET` | `/api/watchlist` | List current watchlisted instruments |
+| `POST` | `/api/watchlist` | Body `{ "symbol": "ALPHAENG" }` → `201 Created`, `400` invalid, `404` unknown, `409` duplicate |
+| `DELETE` | `/api/watchlist/:symbol` | Remove from watchlist (`200 OK` or `404 Not Found`) |
+| `GET` | `/api/brief?date=YYYY-MM-DD` | Generate brief for date (defaults to latest available date in DB; `400` on invalid/impossible dates) |
+
+### Example `GET /api/brief` Stock Entry
+
+```json
+{
+  "symbol": "ALPHAENG",
+  "name": "Alpha Engineering Ltd",
+  "sector": "Capital Goods",
+  "status": "AVAILABLE",
+  "statusMessage": null,
+  "historyCount": 21,
+  "requiredHistoryCount": 21,
+  "unavailableMetrics": [],
+  "highestSeverity": "CAUTION",
+  "summarySentence": "ALPHAENG closed at ₹1,412.71, up 3.20%, on 2.6 times its 20-day average volume.",
+  "metrics": {
+    "close": 1412.71,
+    "previousClose": 1368.91,
+    "previousCloseDate": "2026-12-16",
+    "dailyChangePercent": 3.2,
+    "volume": 468000,
+    "averagePrevious20DayVolume": 177126,
+    "volumeRatio": 2.64,
+    "previous20DayHigh": 1385.55,
+    "previous20DayLow": 1274
+  },
+  "flags": [
+    {
+      "type": "NOTABLE_MOVE",
+      "severity": "CAUTION",
+      "message": "ALPHAENG gained 3.2% compared with its previous trading session."
+    },
+    {
+      "type": "VOLUME_SPIKE",
+      "severity": "CAUTION",
+      "message": "ALPHAENG traded at 2.6x its average volume over the previous 20 trading sessions."
+    },
+    {
+      "type": "NEW_20_DAY_HIGH",
+      "severity": "INFO",
+      "message": "ALPHAENG closed above its previous 20-day closing high."
+    }
+  ]
+}
+```
+
+---
+
+## Database Schema
+
+Normalized across three PostgreSQL tables (created exclusively via Prisma migrations):
+
+- **`instruments`**: `id`, `symbol` (`UNIQUE`), `name`, `sector`, timestamps
+- **`price_history`**: `id`, `instrument_id` (`FK → instruments`), `date`, `open`, `high`, `low`, `close` (`DECIMAL(14,4)` with `> 0` and OHLC `CHECK` constraints), `volume` (`BIGINT >= 0`), unique `(instrument_id, date)`, index `(instrument_id, date DESC)` and `(date)`
+- **`watchlist`**: `id`, `instrument_id` (`UNIQUE FK → instruments`), `created_at`
+
 ---
 
 ## Environment Variables
 
-### Backend (`backend/.env`)
-| Variable | Description | Example |
-|---|---|---|
-| `NODE_ENV` | Runtime environment | `development` / `production` |
-| `PORT` | HTTP port | `5000` |
-| `DATABASE_URL` | PostgreSQL runtime connection string (Supabase Transaction Pooler `:6543?pgbouncer=true&sslmode=require` or local Docker) | `postgresql://morning_user:morning_password@localhost:5432/morning_brief` |
-| `DIRECT_URL` | PostgreSQL direct/session connection string used by Prisma migrations (Supabase Session Pooler `:5432?sslmode=require` or Direct `:5432`) | `postgresql://morning_user:morning_password@localhost:5432/morning_brief` |
-| `FRONTEND_URL` | Allowed CORS origin(s), comma-separated | `http://localhost:3000` |
+Only `.env.example` templates are committed; real `.env` / `.env.local` files are gitignored.
 
-### Frontend (`frontend/.env.local`)
-| Variable | Description | Example |
+| File | Variable | Purpose |
 |---|---|---|
-| `NEXT_PUBLIC_API_URL` | Backend REST API base URL | `http://localhost:5000/api` |
-
-### Importer (`importer/.env`)
-| Variable | Description | Example |
-|---|---|---|
-| `DIRECT_URL` | Preferred PostgreSQL connection string for bulk import (Supabase `:5432`) | `postgresql://morning_user:morning_password@localhost:5432/morning_brief` |
-| `DATABASE_URL` | Fallback PostgreSQL connection string (`pgbouncer=true` is auto-stripped; port `6543` disables prepared statements) | `postgresql://morning_user:morning_password@localhost:5432/morning_brief` |
+| `backend/.env` | `NODE_ENV`, `PORT`, `FRONTEND_URL` | Runtime config & comma-separated CORS allowlist |
+| `backend/.env` | `DATABASE_URL` | PostgreSQL runtime URL (Supabase `:6543?pgbouncer=true&sslmode=require` or local Docker) |
+| `backend/.env` | `DIRECT_URL` | Direct/session URL for Prisma migrations (`:5432?sslmode=require` or local Docker) |
+| `importer/.env` | `DIRECT_URL`, `DATABASE_URL` | Importer DB connection (`DIRECT_URL` preferred; `pgbouncer=true` auto-stripped) |
+| `frontend/.env.local` | `NEXT_PUBLIC_API_URL` | Backend API base URL including `/api` (e.g., `http://localhost:5000/api`) |
 
 ---
 
 ## Running Tests
 
 ```bash
-# Backend unit + API tests
-cd backend && npm test
+# Backend unit + API tests (21 tests)
+npm run backend:test
 
-# Frontend React Testing Library tests
-cd frontend && npm test
+# Frontend React Testing Library tests (5 tests)
+npm run frontend:test
 
-# Python importer tests
-cd importer && .venv/Scripts/pytest -v   # macOS/Linux: .venv/bin/pytest -v
+# Python importer tests (15 tests)
+importer/.venv/Scripts/pytest -v importer/tests    # macOS/Linux: importer/.venv/bin/pytest -v importer/tests
+
+# Typechecks & lint
+npm --prefix backend run typecheck
+npm --prefix backend run lint
+npm --prefix frontend run typecheck
 ```
 
 ---
 
-## Design Decisions & Trade-offs
+## Key Design Decisions & Trade-offs
 
-- **No authentication / multi-tenancy**: Matches the single-user specification while keeping the normalized schema ready to add a `user_id` column and composite unique key `(user_id, instrument_id)` on `watchlist` later.
-- **Prisma 6 + `decimal.js`**: Ensures exact decimal financial math without floating-point rounding drift before threshold comparisons.
-- **Single window SQL query for brief generation**: Prevents N+1 queries when fetching 21 sessions per watchlisted stock.
-- **Exact-duplicate deduplication + conflicting-duplicate rejection**: Preserves unambiguous records from dirty vendor feeds while refusing to guess on conflicting records.
+- **Express instead of NestJS**: Kept the API lightweight and easy to trace in a 4–8 hour scope while preserving clean layered separation (`routes → controllers → services → repositories`) and dependency injection for fast in-memory tests.
+- **`decimal.js` + unrounded threshold evaluation**: Prevents floating-point edge bugs (e.g., `1.999%` rounding up to `2.0%` and falsely triggering `NOTABLE_MOVE`, or `4.999%` falsely triggering `CRITICAL`).
+- **Single-round-trip SQL for remote DB latency**:
+  - Brief generation uses a single PostgreSQL window query to fetch up to `21` sessions per watchlisted stock (no N+1 queries).
+  - Watchlist add uses one atomic CTE (`INSERT ... ON CONFLICT DO NOTHING RETURNING`) and delete uses one `DELETE ... USING ... RETURNING`, cutting remote Supabase round-trips from ~6 → 1 and ~4 → 1 while removing duplicate-insert race conditions.
+- **Optimistic UI updates on Watchlist**: Adding/removing stocks updates immediately with automatic rollback and an error toast on failure, keeping interactions snappy even against a remote database.
+- **Single-user schema (ready for multi-user)**: Matches the assignment scope without unnecessary auth boilerplate; adding `user_id` and changing the unique key to `(user_id, instrument_id)` on `watchlist` extends it cleanly later.
+- **Exact-duplicate dedup + conflicting-duplicate rejection**: Preserves unambiguous records from messy vendor feeds while refusing to guess when two rows disagree on the same `(date, symbol)`.
+- **Static dataset date default**: When `?date=` is omitted, the API defaults to the latest available trading date in PostgreSQL rather than today's system clock.
 
 ---
 
 ## Limitations
 
-- Single-user application (no login or per-user watchlists).
-- Powered by a static fictional dataset (`2026-09-21` to `2026-12-17`); no live market data feed.
-- Strictly deterministic rule-based insights — no AI analysis, news attribution, price predictions, or trade execution.
-- Historical metrics require at least 21 stock-specific trading records (`HORIZONAUTO` has only 15).
+- Single-user app (no authentication or per-user watchlists).
+- Static fictional dataset (`2026-09-21` to `2026-12-17`); no live market feed.
+- Strictly deterministic rules — no news attribution, predictions, or trade execution.
+- Stocks with fewer than `21` sessions (`HORIZONAUTO` has `15`) cannot produce 20-day metrics or flags.
 
 ---
 
-## Future Improvements
+## What I Would Improve With More Time
 
-- Add optional multi-user authentication and per-user watchlists.
-- Add scheduled ingestion pipelines and import audit history table in PostgreSQL.
-- Add interactive historical price/volume sparklines using actual stored OHLCV rows.
-- Add email/Slack daily digest delivery once a brief is generated.
-- Add end-to-end Playwright tests against a containerized PostgreSQL instance.
+- Add a **sector summary bar** (stocks up/down per sector) and lightweight **price/volume sparklines** using actual OHLCV history.
+- Add **GitHub Actions CI** running Vitest, `pytest`, typechecks, and ESLint on every push.
+- Add **multi-user authentication** with per-user watchlists.
+- Add **batch `executemany` / `COPY`** in the Python importer for much faster large-CSV loads over remote connections, plus an `import_runs` audit table.
+- Add **Playwright end-to-end tests** against a containerized PostgreSQL instance.
+- Host PostgreSQL in a closer region (e.g., `ap-south-1` Mumbai instead of `eu-west-2` London) to reduce raw round-trip latency from ~300 ms to ~20–50 ms.
 
 ---
 
 ## Time Spent
 
-- Approximately **6–8 hours** end-to-end *(update this to your exact time before submitting)* covering schema design, idempotent Python CSV importer, deterministic brief engine & unit tests, Express API, Next.js dashboard, and Supabase/deployment setup.
+- Approximately **6–8 hours** end-to-end *(update with your exact time before submitting)* — covering schema design, idempotent Python CSV importer, deterministic brief engine & unit tests, Express API, Next.js dashboard, performance optimization, and Supabase/deployment setup.
 
 ---
 
 ## Deployment
 
 ### 1. Database — Supabase PostgreSQL
-1. Create a new project on [Supabase](https://supabase.com).
-2. Open **Project Settings → Connect** and copy **two** connection URIs (replace `[YOUR-PASSWORD]` with your DB password; URL-encode special characters like `@`, `#`, `/`):
-   - **Transaction pooler (port `6543`)** → use as `DATABASE_URL` and append `?pgbouncer=true&sslmode=require` (Prisma runtime).
-   - **Session pooler (port `5432`)** *(recommended for IPv4 networks like Render/local Windows)* or **Direct connection (`db.<ref>.supabase.co:5432`)** → use as `DIRECT_URL` with `?sslmode=require` (Prisma migrations & Python importer).
-3. Run migrations from `backend/`:
-   ```bash
-   DATABASE_URL="<transaction-pooler-url>" DIRECT_URL="<session-or-direct-url>" npx prisma migrate deploy
-   ```
-4. Import the company CSV from `importer/`:
-   ```bash
-   DIRECT_URL="<session-or-direct-url>" python scripts/import_stocks.py
-   ```
-   *(The importer automatically prefers `DIRECT_URL`, strips Prisma-only query params like `pgbouncer=true`, and disables server-side prepared statements if given a port `6543` pooler URL.)*
-5. **Security note**: The frontend never connects directly to Supabase — all access goes through the Express API. Keep these tables private (do not expose them through Supabase's public anon Data API).
-
-*(Alternatively, Neon PostgreSQL also works with the same `DATABASE_URL` and `DIRECT_URL` setup.)*
+1. Create a project on [Supabase](https://supabase.com) (choose a region close to your users/API, e.g., `ap-south-1` or `eu-west-2`).
+2. Copy the **Transaction pooler (`:6543`)** URI as `DATABASE_URL` (append `?pgbouncer=true&sslmode=require`) and the **Session pooler (`:5432`)** URI as `DIRECT_URL` (append `?sslmode=require`).
+3. Apply migrations from `backend/`: `npx prisma migrate deploy`.
+4. Seed data from `importer/`: `python scripts/import_stocks.py`.
 
 ### 2. Backend — Render
-1. Push the repository to GitHub.
-2. Create a new **Blueprint** or **Web Service** on [Render](https://render.com) (configured in [render.yaml](render.yaml)).
-   - Root directory: `backend`
-   - Build command: `npm ci && npx prisma generate && npm run build`
-   - Start command: `npx prisma migrate deploy && node dist/server.js`
-   - Health check path: `/health`
-3. Set environment variables: `NODE_ENV=production`, `PORT=5000`, `DATABASE_URL=<supabase-transaction-pooler-url>`, `DIRECT_URL=<supabase-session-pooler-url>`, `FRONTEND_URL=<vercel-url>`.
+1. Push this repository to GitHub (private repo).
+2. Create a Web Service / Blueprint on [Render](https://render.com) using [render.yaml](render.yaml) (root directory: `backend`, health check: `/health`).
+3. Set env vars: `NODE_ENV=production`, `PORT=5000`, `DATABASE_URL`, `DIRECT_URL`, `FRONTEND_URL=<your-vercel-url>`.
 
 ### 3. Frontend — Vercel
-1. Import the GitHub repository in [Vercel](https://vercel.com).
-2. Set Root Directory to `frontend` (uses [frontend/vercel.json](frontend/vercel.json)).
-3. Set environment variable: `NEXT_PUBLIC_API_URL=<render-url>/api`.
-4. Deploy and copy the resulting URL back into Render's `FRONTEND_URL` variable for CORS.
+1. Import the GitHub repository in [Vercel](https://vercel.com) with Root Directory set to `frontend` (uses [frontend/vercel.json](frontend/vercel.json)).
+2. Set `NEXT_PUBLIC_API_URL=<your-render-url>/api` and deploy.
+3. Copy the live Vercel URL back into Render's `FRONTEND_URL` env var (for CORS) and into the top of this README.
